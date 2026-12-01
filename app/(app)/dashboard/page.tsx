@@ -62,7 +62,7 @@ export default async function Dashboard({ searchParams }: { searchParams: { plan
   const sessions = await getSessions(plan.id);
   const runs = await getRuns(user.id, addDays(mondayOf(plan.start_date), -16 * 7), today);
   const matched = matchSessions(sessions, runs, today, await getStrength(user.id, addDays(plan.start_date, -2), today));
-  const vol = weeklyVolume(plan, sessions, runs, today);
+  const vol = weeklyVolume(plan, sessions, runs, today, matched);
   const comp = compliance(matched);
   const phases = phaseProgress(matched);
   const checkpoints = matched.filter((s) => s.type === 'test' || s.type === 'race');

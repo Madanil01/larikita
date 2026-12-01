@@ -8,6 +8,8 @@ export interface SessionWithStatus extends SessionRow {
   actualKm: number | null;
   actualPace: number | null;
   actualHr: number | null;
+  /** tanggal lari yang mencentang sesi ini (bisa beda ±1 hari dari s.date) */
+  actualDate: string | null;
 }
 
 interface DayRun {
@@ -52,7 +54,7 @@ function byDate<T extends { date: string }>(list: T[]) {
 export function matchSessions(sessions: SessionRow[], runs: Activity[], today: string, strength: Activity[] = []): SessionWithStatus[] {
   const days = groupRuns(runs);
   const enough = (s: SessionRow, d: DayRun) => d.km >= Math.min(s.distance_km * 0.5, 3);
-  const all: SessionWithStatus[] = sessions.map((s) => ({ ...s, status: 'upcoming', actualKm: null, actualPace: null, actualHr: null }));
+  const all: SessionWithStatus[] = sessions.map((s) => ({ ...s, status: 'upcoming', actualKm: null, actualPace: null, actualHr: null, actualDate: null }));
   const res = all.filter((s) => !isStrength(s));
   const open = (s: SessionWithStatus) => s.status !== 'done';
 
@@ -77,8 +79,9 @@ export function matchSessions(sessions: SessionRow[], runs: Activity[], today: s
     }
   }
 
-  const fill = (r: SessionWithStatus, d: DayRun) => {
+  const fill = (r: SessionWithStatus, d: DayRun, runDate: string) => {
     d.used = true;
+    r.actualDate = runDate;
     r.status = 'done';
     r.actualKm = Math.round(d.km * 10) / 10;
     r.actualPace = d.km > 0 ? d.sec / d.km : null;
@@ -89,7 +92,7 @@ export function matchSessions(sessions: SessionRow[], runs: Activity[], today: s
   for (const r of res) {
     if (r.date > today) continue;
     const d = days.get(r.date);
-    if (d && !d.used && enough(r, d)) fill(r, d);
+    if (d && !d.used && enough(r, d)) fill(r, d, r.date);
   }
   // 2) beda sehari: lari yang belum terpakai → sesi kemarin dulu, kalau sudah selesai → sesi besok
   const runByDate = byDate(res);
@@ -99,7 +102,7 @@ export function matchSessions(sessions: SessionRow[], runs: Activity[], today: s
     for (const alt of [addDays(date, -1), addDays(date, 1)]) {
       const r = runByDate.get(alt)?.find((s) => open(s) && enough(s, d));
       if (r) {
-        fill(r, d);
+        fill(r, d, date);
         break;
       }
     }
@@ -117,14 +120,20 @@ export interface WeekPoint {
   rencana: number | null;
 }
 
-export function weeklyVolume(plan: Plan, sessions: SessionRow[], runs: Activity[], today: string, historyWeeks = 16): WeekPoint[] {
+/**
+ * Volume mingguan aktual vs rencana. Kalau `matched` diberikan, lari yang mencentang sesi di hari lain (telat/dimajukan
+ * sehari) dihitung di minggu SESI-nya, bukan minggu tanggal larinya. Jadi lari Senin untuk long run Minggu tetap masuk minggu lalu.
+ */
+export function weeklyVolume(plan: Plan, sessions: SessionRow[], runs: Activity[], today: string, matched?: SessionWithStatus[], historyWeeks = 16): WeekPoint[] {
   const planStart = mondayOf(plan.start_date);
   const first = addDays(planStart, -historyWeeks * 7);
   const last = mondayOf(plan.race_date);
   const thisWeek = mondayOf(today);
   const actual = new Map<string, number>();
+  const movedTo = new Map<string, string>(); // tanggal lari -> tanggal sesi yang dicentangnya
+  for (const s of matched ?? []) if (s.actualDate && s.actualDate !== s.date && !isStrength(s)) movedTo.set(s.actualDate, s.date);
   for (const r of runs) {
-    const k = mondayOf(r.local_date);
+    const k = mondayOf(movedTo.get(r.local_date) ?? r.local_date);
     actual.set(k, (actual.get(k) || 0) + r.distance_m / 1000);
   }
   const planned = new Map<string, number>();
